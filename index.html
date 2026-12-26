@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>대한민국 여행 지도</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="전국 시·군의 명소, 특산물, 추천 음식을 지도에서 찾아보고 다녀온 곳을 색칠하는 여행일지">
+<meta name="description" content="전국 시·군의 명소, 특산물, 추천 음식과 사계절 여행지를 지도에서 찾아보고 다녀온 곳을 색칠하는 여행일지">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -21,6 +21,12 @@
       <button id="zoom-in" aria-label="확대">+</button>
       <button id="zoom-out" aria-label="축소">−</button>
       <button id="zoom-reset">전체</button>
+    </div>
+    <div id="seasons" role="group" aria-label="계절 선택">
+      <button id="s-spring" data-v="봄">봄</button>
+      <button id="s-summer" data-v="여름">여름</button>
+      <button id="s-autumn" data-v="가을">가을</button>
+      <button id="s-winter" data-v="겨울">겨울</button>
     </div>
     <ul id="legend">
       <li><i class="k-none"></i>아직</li>
