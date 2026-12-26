@@ -51,8 +51,6 @@ const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth(
 /* ---------- 지도 ---------- */
 let regions = [], byId = {}, geo, view, selected = null;
 const season = monthSeason(new Date().getMonth() + 1);
-// 지금 계절부터 차례로 보여 준다
-const ORDER = SEASONS.map((_, i) => SEASONS[(SEASONS.indexOf(season) + i) % 4]);
 const svg = $('map'), paths = {};
 const NS = 'http://www.w3.org/2000/svg';
 const node = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); parent.append(n); return n; };
@@ -168,11 +166,22 @@ const tag = (s, text = '') => `<i class="tag t-${SEASONS.indexOf(s)}">${esc(text
 function entries(r, k) {
   const me = rec(r.id), map = new Map();
   const at = n => map.get(n) || map.set(n, []).get(n);
-  if (k !== 'foods') for (const s of ORDER) for (const x of r.seasons[s][k]) k === 'places' ? at(x[0]).push([s, x[1]]) : at(x).push([s, '']);
+  if (k !== 'foods') for (const s of SEASONS) for (const x of r.seasons[s][k]) k === 'places' ? at(x[0]).push([s, x[1]]) : at(x).push([s, '']);
   // 목록에서 빠진 이름이라도 예전에 체크했다면 계속 보여 준다
   for (const n of [...r[k], ...me.extra[k], ...me.done[k]]) at(n);
-  return [...map].map(([name, tags]) => ({ name, tags }));
+  // 봄, 여름, 가을, 겨울 순. 계절이 없는 것은 맨 뒤
+  const first = tags => tags.length ? SEASONS.indexOf(tags[0][0]) : 9;
+  return [...map].map(([name, tags]) => ({ name, tags })).sort((a, b) => first(a.tags) - first(b.tags));
 }
+
+/* 축제 날짜. 올해 것은 월.일만, 다른 해는 연도를 붙인다 */
+const YEAR = 2026;
+function when(start, end) {
+  const [y, m, d] = start.split('-').map(Number), [, m2, d2] = end.split('-').map(Number);
+  return `${y === YEAR ? '' : y + '. '}${m}.${d}${start === end ? '' : `~${m === m2 ? '' : m2 + '.'}${d2}`}`;
+}
+const festival = ([n, start, end], r) => `<li>${tag(monthSeason(+start.slice(5, 7)))}${r ? `<button class="go" data-act="open" data-n="${r.id}">${esc(r.name)}</button>` : ''}`
+  + `<a href="https://search.naver.com/search.naver?query=${encodeURIComponent((r || byId[selected]).name + ' ' + n)}" target="_blank" rel="noopener">${esc(n)}</a><time datetime="${start}">${when(start, end)}</time></li>`;
 
 function open(id, { focus = true } = {}) {
   selected = byId[id] ? id : null;
@@ -204,23 +213,27 @@ function regionView(r) {
     `<li>${tick(me, k, n, tags.map(x => tag(...x)).join('') + (r.unsure.includes(n) ? '<i class="tag">확인 전</i>' : ''))}`
       + (k === 'places' ? mapLink(r, n) : '')
       + (me.extra[k].includes(n) ? `<button class="quiet" data-act="drop" data-k="${k}" data-n="${esc(n)}" aria-label="${esc(n)} 삭제">삭제</button>` : '') + '</li>').join('');
-  const lists = KINDS.map(([k, title]) => `<section><h3>${title}</h3><ul class="${k === 'places' ? 'cards' : 'bits'}">${list(k)}</ul></section>`).join('');
-  const fests = ORDER.flatMap(s => r.seasons[s].festivals.map(([m, n]) => `<li>${tag(s, m + '월')}${esc(n)}</li>`)).join('');
+  const lists = KINDS.map(([k, title]) => `<section><h3>${title}</h3><ul class="rows">${list(k)}</ul></section>`).join('');
+  const fests = r.festivals.map(f => festival(f)).join('');
   const logs = [...me.logs].sort((a, b) => b.date.localeCompare(a.date)).map(l =>
     `<li><div class="head"><time>${l.date.replaceAll('-', '. ')}</time><button class="quiet" data-act="unlog" data-n="${esc(l.id)}">삭제</button></div>${l.memo ? `<p>${esc(l.memo)}</p>` : ''}</li>`).join('');
   return `<div class="title"><h2>${esc(r.name)}</h2>${r.province === r.name ? '' : `<span class="sub">${esc(r.province)}</span>`}</div>
     <div class="pick" role="group" aria-label="방문 상태">${pick}</div>
     ${lists}
-    ${fests ? `<section><h3>축제</h3><ul class="when">${fests}</ul></section>` : ''}
+    ${fests ? `<section><h3>축제 ${r.festivals.length}개</h3><ul class="when">${fests}</ul><p class="sub small">가장 최근 날짜예요. 연도가 없으면 2026년이고, 다음 날짜는 바뀔 수 있어요.</p></section>` : ''}
     <form class="add"><select name="k" aria-label="추가할 종류">${KINDS.map(([k, title]) => `<option value="${k}">${title}</option>`).join('')}</select><input name="n" maxlength="60" placeholder="직접 추가" aria-label="추가할 이름"><button>추가</button></form>
     <section><h3>여행 기록</h3><form id="log-form">
       <input id="log-date" name="date" type="date" required max="2100-12-31" value="${today()}" aria-label="다녀온 날짜"><button>기록 저장</button>
       <textarea id="log-memo" name="memo" rows="2" maxlength="2000" placeholder="누구와 갔는지, 뭐가 좋았는지 적어 두세요" aria-label="메모"></textarea></form>${logs ? `<ul class="logs">${logs}</ul>` : ''}</section>`;
 }
-function monthFestivals() {
-  const m = new Date().getMonth() + 1;
-  const list = regions.flatMap(r => r.seasons[season].festivals.filter(f => f[0] === m).map(f => [r, f[1]]));
-  return list.length ? `<section><h3>이번 달 축제 ${tag(season, m + '월')}</h3><ul class="fests">${list.slice(0, 40).map(([r, n]) => `<li><button class="go" data-act="open" data-n="${r.id}">${esc(r.name)}</button> ${esc(n)}</li>`).join('')}</ul></section>` : '';
+function soonFestivals() {
+  const all = regions.flatMap(r => r.festivals.map(f => [r, f])), now = today(), month = now.slice(5, 7);
+  const d = new Date(); d.setDate(d.getDate() + 60);
+  const until = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  let title = '지금 열리거나 곧 열리는 축제', list = all.filter(([, f]) => f[2] >= now && f[1] <= until);
+  if (list.length < 5) { title = `${+month}월에 열렸던 축제`; list = all.filter(([, f]) => f[1].slice(5, 7) === month); }
+  list.sort((a, b) => a[1][1].localeCompare(b[1][1]));
+  return list.length ? `<section><h3>${title} ${list.length}개</h3><ul class="when">${list.map(([r, f]) => festival(f, r)).join('')}</ul></section>` : '';
 }
 function homeView() {
   const st = id => records[id]?.status, been = regions.filter(r => st(r.id) === 'been').length;
@@ -233,13 +246,13 @@ function homeView() {
     .map(l => `<li><div class="head"><button class="go" data-act="open" data-n="${l.r.id}">${esc(l.r.name)}</button><span>${l.date.replaceAll('-', '. ')}</span></div>${l.memo ? `<p>${esc(l.memo)}</p>` : ''}</li>`).join('');
   return `<div class="big"><b>${Math.round(been / regions.length * 100)}%</b><span>${been ? `${regions.length - been}곳 남았어요` : '첫 여행지를 골라 색칠해 보세요'}</span></div>
     <p class="sub">지도에서 지역을 누르면 명소, 특산물, 추천 음식이 나오고 다녀온 곳으로 표시할 수 있어요.</p>
-    <section><h3>계절마다 가기 좋은 곳</h3><ul class="themes">${ORDER.map(s => `<li>${tag(s)}<div>${THEMES[s].map(t => `<button data-act="theme" data-v="${s}" data-n="${t}">${t}</button>`).join('')}</div></li>`).join('')}</ul></section>
-    ${monthFestivals()}
+    <section><h3>계절마다 가기 좋은 곳</h3><ul class="themes">${SEASONS.map(s => `<li>${tag(s)}<div>${THEMES[s].map(t => `<button data-act="theme" data-v="${s}" data-n="${t}">${t}</button>`).join('')}</div></li>`).join('')}</ul></section>
+    ${soonFestivals()}
     <section><h3>시도별 현황</h3><ul class="bars">${provinces}</ul></section>
     <section><h3>가고 싶은 곳</h3>${wish ? `<div class="chips">${wish}</div>` : '<p class="sub">지역에서 ‘가고 싶음’을 누르면 여기에 모입니다.</p>'}</section>
     <section><h3>최근 여행 기록</h3>${logs ? `<ul class="logs">${logs}</ul>` : '<p class="sub">아직 기록이 없어요.</p>'}</section>
     <section><button data-act="backup">기록 백업, 불러오기</button></section>
-    <p class="note">명소는 모두 한국관광공사 대한민국구석구석(2025년 5월), 국가유산청 명단, 전국 표준데이터(2026년) 가운데 한 곳 이상에서 이름을 확인했습니다. 특산물은 농촌진흥청 지역특산물, 축제는 전국문화축제표준데이터가 바탕입니다. 음식은 그 지역 음식점 소개에 나오는지를 보았습니다. 확인하지 못한 항목에는 ‘확인 전’을 붙였습니다. 꽃과 단풍 시기, 축제 날짜는 해마다 달라지니 떠나기 전에 확인하세요. 지도 경계: 통계청 2018년 자료(southkorea-maps), 군위군은 대구로 반영.</p>`;
+    <p class="note">명소는 모두 한국관광공사 대한민국구석구석(2025년 5월), 국가유산청 명단, 전국 표준데이터(2026년) 가운데 한 곳 이상에서 이름을 확인했습니다. 특산물은 농촌진흥청 지역특산물, 축제는 전국문화축제표준데이터와 한국관광공사 관광정보(축제 달력 사이트에서 옮김, 2026년 12월)가 바탕입니다. 음식은 그 지역 음식점 소개에 나오는지를 보았습니다. 확인하지 못한 항목에는 ‘확인 전’을 붙였습니다. 꽃과 단풍 시기, 축제 날짜는 해마다 달라지니 떠나기 전에 확인하세요. 지도 경계: 통계청 2018년 자료(southkorea-maps), 군위군은 대구로 반영.</p>`;
 }
 function themeView({ s, t }) {
   const hits = regions.map(r => ({ r, p: r.seasons[s].places.filter(x => x[1].includes(t)) })).filter(x => x.p.length);
@@ -253,8 +266,9 @@ function search(q) {
     const why = KINDS.flatMap(([kind]) => entries(r, kind).map(x => x.name).filter(has));
     for (const s of SEASONS) {
       const z = r.seasons[s];
-      why.push(...z.places.filter(x => has(x.join(' '))).map(x => `${x[0]} (${s}, ${x[1]})`), ...z.products.filter(has), ...z.festivals.filter(x => has(x[1])).map(x => `${x[1]} (${x[0]}월)`));
+      why.push(...z.places.filter(x => has(x.join(' '))).map(x => `${x[0]} (${s}, ${x[1]})`), ...z.products.filter(has));
     }
+    why.push(...r.festivals.filter(f => has(f[0])).map(f => `${f[0]} (${when(f[1], f[2])})`));
     const name = has(r.name), prov = has(r.province);
     return { r, why: [...new Set(why)], rank: name ? 0 : prov ? 1 : why.length ? 2 : 9 };
   }).filter(x => x.rank < 9).sort((a, b) => a.rank - b.rank);

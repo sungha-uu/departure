@@ -15,13 +15,21 @@ const regions = readFileSync(new URL('tools/regions.txt', root), 'utf8').split('
 const byId = Object.fromEntries(regions.map(r => [r.id, r]));
 const cut = (s, sep) => s ? s.split(',').map(x => x.split(sep).map(y => y.trim())) : [];
 for (const l of readFileSync(new URL('tools/seasons.txt', root), 'utf8').split('\n').filter(l => l && !l.startsWith('#'))) {
-  const [id, season, places, products, festivals] = l.split('|');
+  const [id, season, places, products] = l.split('|');
   if (!byId[id] || !['봄', '여름', '가을', '겨울'].includes(season)) throw new Error('계절 정보 오류: ' + l);
   (byId[id].seasons ??= {})[season] = {
-    places: cut(places, '='), products: cut(products, '=').map(x => x[0]), festivals: cut(festivals, ':').map(([m, n]) => [+m, n])
+    places: cut(places, '='), products: cut(products, '=').map(x => x[0])
   };
 }
 for (const r of regions) if (Object.keys(r.seasons ?? {}).length !== 4) throw new Error('계절 정보 부족: ' + r.name);
+
+// 축제: [이름, 시작일, 종료일]
+for (const r of regions) r.festivals = [];
+for (const l of readFileSync(new URL('tools/festivals.txt', root), 'utf8').split('\n').filter(l => l && !l.startsWith('#'))) {
+  const [id, name, start, end] = l.split('|');
+  if (!byId[id] || !name || ![start, end].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d)) || end < start) throw new Error('축제 정보 오류: ' + l);
+  byId[id].festivals.push([name, start, end]);
+}
 
 writeFileSync(new URL('data/regions.json', root), '[\n' + regions.map(x => JSON.stringify(x)).join(',\n') + '\n]\n');
 console.log(regions.length + '개 지역');

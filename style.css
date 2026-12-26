@@ -122,29 +122,24 @@ dialog h2{font-size:28px}
 /* 한눈에 보는 목록 */
 .title{display:flex;align-items:baseline;gap:10px}
 #panel>section{margin-top:20px}
-.cards,.bits,.when,.themes{list-style:none;margin:8px 0 0;padding:0}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.bits{display:flex;flex-wrap:wrap;gap:5px}
-.cards li,.bits li{display:flex;border:1px solid var(--line);border-radius:8px}
-.cards label,.bits label{flex:1;display:flex;gap:8px;min-height:44px;padding:6px 8px;line-height:1.35;cursor:pointer}
-.cards label{align-items:flex-start;padding-block:9px}
-.bits label{align-items:center;gap:5px;min-height:40px;padding:3px 7px}
-.cards input,.bits input{flex:none;width:18px;height:18px;min-height:0;margin:1px 0 0;accent-color:var(--pop)}
-.bits input{width:16px;height:16px}
-.cards .tag{display:table;margin-top:3px}
-.bits .tag{margin-left:3px;padding:0 4px}
-.cards li:has(:checked),.bits li:has(:checked){border-color:var(--pop);background:var(--field)}
-.cards a{flex:none;display:grid;place-items:center;width:36px;color:var(--soft)}
-.cards svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8}
-.when li{padding:3px 0}
-.when .tag{margin-right:8px}
+.rows,.when,.themes{list-style:none;margin:8px 0 0;padding:0}
+.rows li{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;margin-top:5px}
+.rows label{flex:1;display:flex;align-items:center;gap:10px;min-height:44px;padding:5px 10px;line-height:1.35;cursor:pointer}
+.rows label span{flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.rows input{flex:none;width:18px;height:18px;min-height:0;margin:0;accent-color:var(--pop)}
+.rows li:has(:checked){border-color:var(--pop);background:var(--field)}
+.rows a{flex:none;display:grid;place-items:center;width:44px;height:44px;color:var(--soft)}
+.rows svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8}
+.small{font-size:14px}
+.when li{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--line);line-height:1.35}
+.when .tag,.when .go{flex:none}
+.when a{flex:1;padding:10px 0;text-decoration:none}
+.when a:hover{text-decoration:underline}
+.when time{flex:none;font-weight:700;font-variant-numeric:tabular-nums}
 .themes li{display:flex;align-items:baseline;gap:8px;padding:2px 0}
 .themes .tag{flex:none;min-width:38px;text-align:center}
 .themes div{display:flex;flex-wrap:wrap;gap:4px}
 .themes button{min-height:36px;padding:0 9px;font-size:15px}
-.fests{list-style:none;margin:6px 0 0;padding:0;columns:2;font-size:15px}
-.fests li{break-inside:avoid;padding:4px 0}
-.fests .go{min-height:32px}
 select{min-height:44px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:inherit;font:inherit}
 form.add{margin-top:12px}
 form.add select{flex:none}
