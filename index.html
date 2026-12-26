@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>대한민국 여행 지도</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="전국 시·군의 명소, 특산물, 추천 음식을 지도에서 찾아보고 다녀온 곳을 색칠하는 여행일지">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section id="sea" aria-label="대한민국 지도">
+    <header>
+      <h1>대한민국 여행 지도</h1>
+      <p id="score" aria-live="polite">지도를 불러오는 중</p>
+    </header>
+    <svg id="map" role="group" aria-label="시·군 지도. 지역을 누르면 정보가 열립니다"></svg>
+    <div id="tip" hidden></div>
+    <div id="zoom">
+      <button id="zoom-in" aria-label="확대">+</button>
+      <button id="zoom-out" aria-label="축소">−</button>
+      <button id="zoom-reset">전체</button>
+    </div>
+    <ul id="legend">
+      <li><i class="k-none"></i>아직</li>
+      <li><i class="k-wish"></i>가고 싶은 곳</li>
+      <li><i class="k-been"></i>다녀온 곳</li>
+    </ul>
+  </section>
+  <aside id="side">
+    <div id="find">
+      <input id="search" type="search" placeholder="지역, 명소, 특산물, 음식 검색" aria-label="검색" autocomplete="off">
+      <button id="home" hidden>전체 현황</button>
+    </div>
+    <div id="panel" tabindex="-1"></div>
+  </aside>
+</main>
+<dialog id="backup" aria-labelledby="backup-title">
+  <h2 id="backup-title">기록 백업</h2>
+  <p>기록은 지금 쓰는 브라우저에만 저장됩니다. 아래 내용을 복사해 두었다가 다른 기기에서 붙여 넣고 불러오면 그대로 옮겨집니다.</p>
+  <textarea id="backup-text" rows="8" spellcheck="false" aria-label="백업 내용"></textarea>
+  <p id="backup-msg" role="status"></p>
+  <div class="row">
+    <button id="backup-copy">복사</button>
+    <button id="backup-load">붙여 넣은 내용 불러오기</button>
+    <button id="backup-close">닫기</button>
+  </div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

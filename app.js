@@ -1,0 +1,304 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const KEY = 'departure:v1';
+const COLORS = {
+  서울: '#ff8a6b', 인천: '#6fc3f0', 경기: '#ffb3c4', 강원: '#7fd069', 충북: '#f5a94d', 세종: '#ff8a6b',
+  대전: '#6fc3f0', 충남: '#b79cf2', 전북: '#f28ab8', 전남광주: '#8fd6a3', 경북: '#e6a3e8', 대구: '#ff9a5c',
+  경남: '#7fb2ff', 울산: '#f5b63d', 부산: '#ff8a6b', 제주: '#ffa14d'
+};
+const KINDS = [['places', '명소'], ['products', '특산물'], ['foods', '추천 음식']];
+
+/* ---------- 기록 ----------
+   records[지역코드] = { status: 'wish'|'been', done: {places:[이름]…}, extra: {places:[이름]…}, logs: [{id,date,memo}] } */
+function clean(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const strings = a => Array.isArray(a) ? a.filter(x => typeof x === 'string' && x) : [];
+  for (const [id, r] of Object.entries(raw)) {
+    if (!/^\d{2,5}$/.test(id) || !r || typeof r !== 'object') continue;
+    const o = { done: {}, extra: {}, logs: [] };
+    if (r.status === 'wish' || r.status === 'been') o.status = r.status;
+    for (const [k] of KINDS) { o.done[k] = strings(r.done?.[k]); o.extra[k] = strings(r.extra?.[k]); }
+    if (Array.isArray(r.logs)) o.logs = r.logs
+      .filter(l => l && /^\d{4}-\d{2}-\d{2}$/.test(l.date))
+      .map((l, i) => ({ id: String(l.id ?? i), date: l.date, memo: String(l.memo ?? '') }));
+    out[id] = o;
+  }
+  return out;
+}
+let records = {}, canSave = true;
+try { records = clean(JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* 저장소를 못 쓰면 빈 기록으로 시작 */ }
+const rec = id => records[id] || clean({ [id]: {} })[id];
+function change(id, fn) {
+  const r = structuredClone(rec(id));
+  fn(r);
+  records[id] = r;
+  save();
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(records)); canSave = true; } catch { canSave = false; }
+  paint();
+}
+const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
+
+/* ---------- 지도 ---------- */
+let regions = [], byId = {}, geo, view, selected = null;
+const svg = $('map'), paths = {};
+const NS = 'http://www.w3.org/2000/svg';
+const node = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); parent.append(n); return n; };
+let labels, ring;
+
+function drawMap() {
+  const land = node('g', {}, svg);
+  for (const r of regions) {
+    const p = paths[r.id] = node('path', { d: geo.shapes[r.id].d, 'data-id': r.id, tabindex: 0, role: 'button' }, land);
+    p.style.setProperty('--c', COLORS[r.province]);
+  }
+  const u = paths['37430'].getBBox();
+  node('rect', { id: 'inset', x: u.x - 14, y: u.y - 14, width: u.width + 28, height: u.height + 28, rx: 6 }, svg);
+  ring = node('path', { id: 'ring' }, svg);
+  ring.setAttribute('vector-effect', 'non-scaling-stroke');
+  labels = node('g', { 'aria-hidden': 'true' }, svg);
+}
+function paint() {
+  let been = 0;
+  for (const r of regions) {
+    const s = records[r.id]?.status;
+    if (s === 'been') been++;
+    paths[r.id].classList.toggle('been', s === 'been');
+    paths[r.id].classList.toggle('wish', s === 'wish');
+    paths[r.id].setAttribute('aria-label', `${r.name}, ${s === 'been' ? '다녀온 곳' : s === 'wish' ? '가고 싶은 곳' : '아직 안 가본 곳'}`);
+  }
+  $('score').textContent = `${regions.length}곳 중 ${been}곳 다녀옴` + (canSave ? '' : ' (이 브라우저에는 저장되지 않아요)');
+  drawLabels();
+}
+
+const size = () => ({ w: svg.clientWidth || 1, h: svg.clientHeight || 1 });
+function fitAll() {
+  const { w, h } = size(), narrow = w < 560;
+  // 제목과 겹치지 않도록 위쪽 여백을 둔다
+  const top = narrow ? 64 : 20, bottom = 16, side = 12;
+  const s = Math.min((w - side * 2) / geo.width, (h - top - bottom) / geo.height);
+  return { s, x: geo.width / 2 - w / 2 / s, y: -top / s - ((h - top - bottom) / s - geo.height) / 2 };
+}
+function setView(v) {
+  const min = fitAll().s, { w, h } = size();
+  v.s = Math.min(Math.max(v.s, min), min * 14);
+  v.x = Math.min(Math.max(v.x, -w / v.s / 2), geo.width - w / v.s / 2);
+  v.y = Math.min(Math.max(v.y, -h / v.s / 2), geo.height - h / v.s / 2);
+  view = v;
+  $('sea').classList.toggle('near', v.s > min * 1.05);
+  svg.setAttribute('viewBox', `${v.x} ${v.y} ${w / v.s} ${h / v.s}`);
+  drawLabels();
+}
+function zoomAt(f, px, py) {
+  const max = fitAll().s, s = Math.min(Math.max(view.s * f, max), max * 14);
+  setView({ s, x: view.x + px / view.s - px / s, y: view.y + py / view.s - py / s });
+}
+let labelJob = 0;
+function drawLabels() {
+  if (labelJob) return;
+  labelJob = requestAnimationFrame(() => {
+    labelJob = 0;
+    const px = 13, { w, h } = size(), used = [], out = [];
+    const rank = r => (r.id === selected ? 0 : records[r.id]?.status ? 1 : r.id.length === 2 ? 2 : 3);
+    for (const r of [...regions].sort((a, b) => rank(a) - rank(b))) {
+      const [x, y] = geo.shapes[r.id].at, sx = (x - view.x) * view.s, sy = (y - view.y) * view.s;
+      const hw = r.name.length * px / 2 + 3, hh = px / 2 + 3;
+      if (sx < -hw || sy < -hh || sx > w + hw || sy > h + hh) continue;
+      if (used.some(u => Math.abs(u[0] - sx) < u[2] + hw && Math.abs(u[1] - sy) < hh * 2)) continue;
+      used.push([sx, sy, hw]);
+      out.push(`<text x="${x}" y="${y}" font-size="${px / view.s}"${records[r.id]?.status ? ' class="on"' : ''}>${esc(r.name)}</text>`);
+    }
+    labels.innerHTML = out.join('');
+  });
+}
+
+const fingers = new Map();
+let moved = 0;
+const at = e => { const b = svg.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+svg.addEventListener('pointerdown', e => { if (!view || e.button) return; if (!fingers.size) moved = 0; fingers.set(e.pointerId, at(e)); });
+addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId)) return;
+  const old = fingers.get(e.pointerId), now = at(e);
+  moved += Math.hypot(now[0] - old[0], now[1] - old[1]);
+  if (fingers.size === 2) {
+    const other = [...fingers].find(([id]) => id !== e.pointerId)[1];
+    const f = Math.hypot(now[0] - other[0], now[1] - other[1]) / (Math.hypot(old[0] - other[0], old[1] - other[1]) || 1);
+    zoomAt(f, (now[0] + other[0]) / 2, (now[1] + other[1]) / 2);
+  } else if (moved > 5) {
+    svg.classList.add('drag');
+    setView({ s: view.s, x: view.x - (now[0] - old[0]) / view.s, y: view.y - (now[1] - old[1]) / view.s });
+  }
+  fingers.set(e.pointerId, now);
+});
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { fingers.delete(e.pointerId); if (!fingers.size) svg.classList.remove('drag'); });
+svg.addEventListener('click', e => { const id = e.target.dataset?.id; if (id && moved <= 5) open(id); });
+svg.addEventListener('keydown', e => { const id = e.target.dataset?.id; if (id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(id); } });
+svg.addEventListener('wheel', e => { if (!view) return; e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0016)), ...at(e)); }, { passive: false });
+svg.addEventListener('pointermove', e => {
+  const id = e.target.dataset?.id, tip = $('tip');
+  tip.hidden = !id || e.pointerType !== 'mouse' || fingers.size > 0;
+  if (tip.hidden) return;
+  tip.textContent = `${byId[id].name} · ${byId[id].places[0]}`;
+  const [x, y] = at(e);
+  tip.style.left = Math.min(x + 14, size().w - tip.offsetWidth - 8) + 'px';
+  tip.style.top = Math.max(y - 38, 6) + 'px';
+});
+svg.addEventListener('pointerleave', () => { $('tip').hidden = true; });
+const mid = f => { const { w, h } = size(); if (view) zoomAt(f, w / 2, h / 2); };
+$('zoom-in').onclick = () => mid(1.6);
+$('zoom-out').onclick = () => mid(1 / 1.6);
+$('zoom-reset').onclick = () => view && setView(fitAll());
+
+/* ---------- 오른쪽 패널 ---------- */
+const panel = $('panel');
+const allItems = (r, k) => [...r[k], ...rec(r.id).extra[k]];
+
+function open(id, { focus = true } = {}) {
+  selected = byId[id] ? id : null;
+  $('search').value = '';
+  highlight(null);
+  ring.setAttribute('d', selected ? geo.shapes[selected].d : '');
+  const hash = selected ? '#r-' + selected : '#all';
+  if (location.hash !== hash && (selected || location.hash)) history.replaceState(null, '', hash);
+  render();
+  drawLabels();
+  panel.scrollTop = 0;
+  if (focus && innerWidth <= 760) $('side').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+}
+function render() {
+  const q = $('search').value.trim();
+  $('home').hidden = !selected && !q;
+  panel.innerHTML = q ? hitsView(q) : selected ? regionView(byId[selected]) : homeView();
+}
+function regionView(r) {
+  const me = rec(r.id), s = me.status || '';
+  const pick = [['', '아직'], ['wish', '가고 싶음'], ['been', '다녀왔어요']]
+    .map(([v, t]) => `<button class="p-${v || 'none'}" data-act="status" data-v="${v}" aria-pressed="${s === v}">${t}</button>`).join('');
+  const lists = KINDS.map(([k, title]) => `<section><h3>${title}</h3><ul class="items">${allItems(r, k).map((n, i) => {
+    const mine = i >= r[k].length;
+    return `<li><label><input type="checkbox" data-act="done" data-k="${k}" data-n="${esc(n)}"${me.done[k].includes(n) ? ' checked' : ''}><span>${esc(n)}</span></label>`
+      + (k === 'products' ? '' : `<a href="https://map.naver.com/p/search/${encodeURIComponent(r.name + ' ' + n)}" target="_blank" rel="noopener" aria-label="${esc(n)} 네이버 지도에서 보기">지도</a>`)
+      + (mine ? `<button class="quiet" data-act="drop" data-k="${k}" data-n="${esc(n)}" aria-label="${esc(n)} 삭제">삭제</button>` : '') + '</li>';
+  }).join('')}</ul><form class="add" data-k="${k}"><input name="n" maxlength="60" placeholder="${title} 직접 추가" aria-label="${title} 직접 추가"><button>추가</button></form></section>`).join('');
+  const logs = [...me.logs].sort((a, b) => b.date.localeCompare(a.date)).map(l =>
+    `<li><div class="head"><time>${l.date.replaceAll('-', '. ')}</time><button class="quiet" data-act="unlog" data-n="${esc(l.id)}">삭제</button></div>${l.memo ? `<p>${esc(l.memo)}</p>` : ''}</li>`).join('');
+  return `<h2>${esc(r.name)}</h2>${r.province === r.name ? '' : `<p class="sub">${esc(r.province)}</p>`}
+    <div class="pick" role="group" aria-label="방문 상태">${pick}</div>
+    <section><h3>여행 기록</h3><form id="log-form">
+      <input id="log-date" name="date" type="date" required max="2100-12-31" value="${today()}" aria-label="다녀온 날짜">
+      <textarea id="log-memo" name="memo" rows="3" maxlength="2000" placeholder="누구와 갔는지, 뭐가 좋았는지 적어 두세요" aria-label="메모"></textarea>
+      <button>기록 저장</button></form>${logs ? `<ul class="logs">${logs}</ul>` : ''}</section>${lists}`;
+}
+function homeView() {
+  const st = id => records[id]?.status, been = regions.filter(r => st(r.id) === 'been').length;
+  const provinces = [...new Set(regions.map(r => r.province))].map(p => {
+    const all = regions.filter(r => r.province === p), n = all.filter(r => st(r.id) === 'been').length;
+    return `<li><button data-act="province" data-n="${p}" style="--c:${COLORS[p]};--w:${n / all.length * 100}%"><span>${p}</span><i></i><span>${n}/${all.length}</span></button></li>`;
+  }).join('');
+  const wish = regions.filter(r => st(r.id) === 'wish').map(r => `<button data-act="open" data-n="${r.id}">${esc(r.name)}</button>`).join('');
+  const logs = regions.flatMap(r => rec(r.id).logs.map(l => ({ ...l, r }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8)
+    .map(l => `<li><div class="head"><button class="go" data-act="open" data-n="${l.r.id}">${esc(l.r.name)}</button><span>${l.date.replaceAll('-', '. ')}</span></div>${l.memo ? `<p>${esc(l.memo)}</p>` : ''}</li>`).join('');
+  return `<div class="big"><b>${Math.round(been / regions.length * 100)}%</b><span>${been ? `${regions.length - been}곳 남았어요` : '첫 여행지를 골라 색칠해 보세요'}</span></div>
+    <p class="sub">지도에서 지역을 누르면 명소, 특산물, 추천 음식이 나오고 다녀온 곳으로 표시할 수 있어요.</p>
+    <section><h3>시도별 현황</h3><ul class="bars">${provinces}</ul></section>
+    <section><h3>가고 싶은 곳</h3>${wish ? `<div class="chips">${wish}</div>` : '<p class="sub">지역에서 ‘가고 싶음’을 누르면 여기에 모입니다.</p>'}</section>
+    <section><h3>최근 여행 기록</h3>${logs ? `<ul class="logs">${logs}</ul>` : '<p class="sub">아직 기록이 없어요.</p>'}</section>
+    <section><button data-act="backup">기록 백업, 불러오기</button></section>
+    <p class="note">명소, 특산물, 음식은 여행을 고르기 위한 기본 목록입니다. 운영 여부는 방문 전에 확인하세요. 지도 경계: 통계청 2018년 자료(southkorea-maps), 군위군은 대구로 반영.</p>`;
+}
+function search(q) {
+  const k = q.replace(/\s/g, '').toLowerCase(), has = s => s.replace(/\s/g, '').toLowerCase().includes(k);
+  return regions.map(r => {
+    const why = KINDS.flatMap(([kind]) => allItems(r, kind).filter(has));
+    const name = has(r.name), prov = has(r.province);
+    return { r, why: [...new Set(why)], rank: name ? 0 : prov ? 1 : why.length ? 2 : 9 };
+  }).filter(x => x.rank < 9).sort((a, b) => a.rank - b.rank);
+}
+function hitsView(q) {
+  const hits = search(q);
+  highlight(new Set(hits.map(h => h.r.id)));
+  if (!hits.length) return `<h3>검색 결과가 없어요</h3><p class="sub">‘대게’나 ‘출렁다리’처럼 짧은 낱말로 찾아보세요.</p>`;
+  return `<h3>${hits.length}곳을 찾았어요</h3><ul class="hits">${hits.map(({ r, why }) =>
+    `<li><button data-act="open" data-n="${r.id}"><b>${esc(r.name)}</b><small>${esc(why.length ? why.join(', ') : r.places.slice(0, 3).join(', '))}</small></button></li>`).join('')}</ul>`;
+}
+function highlight(ids) { for (const id in paths) paths[id].classList.toggle('dim', !!ids && !ids.has(id)); }
+
+/* 다시 그려도 쓰던 메모와 스크롤 위치는 남긴다 */
+function refresh() {
+  const memo = $('log-memo')?.value, date = $('log-date')?.value, top = panel.scrollTop;
+  const a = document.activeElement?.dataset, key = a?.act && `[data-act="${a.act}"]` + (a.k ? `[data-k="${a.k}"]` : '') + (a.v !== undefined ? `[data-v="${a.v}"]` : '') + (a.n ? `[data-n="${CSS.escape(a.n)}"]` : '');
+  render();
+  if (memo && $('log-memo')) $('log-memo').value = memo;
+  if (date && $('log-date')) $('log-date').value = date;
+  panel.scrollTop = top;
+  if (key) panel.querySelector(key)?.focus({ preventScroll: true });
+}
+panel.addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const { act, n, k, v } = b.dataset;
+  if (act === 'open') return open(n);
+  if (act === 'province') { $('search').value = n; return render(); }
+  if (act === 'backup') { $('backup-text').value = JSON.stringify(records); $('backup-msg').textContent = ''; return $('backup').showModal(); }
+  if (act === 'status') change(selected, r => { if (v) r.status = v; else delete r.status; });
+  if (act === 'drop') change(selected, r => { r.extra[k] = r.extra[k].filter(x => x !== n); r.done[k] = r.done[k].filter(x => x !== n); });
+  if (act === 'unlog') {
+    if (b.dataset.sure) change(selected, r => { r.logs = r.logs.filter(l => l.id !== n); });
+    else { b.dataset.sure = 1; b.textContent = '정말 삭제할까요?'; return; }
+  }
+  refresh();
+});
+panel.addEventListener('change', e => {
+  const { act, k, n } = e.target.dataset;
+  if (act !== 'done') return;
+  const on = e.target.checked;
+  change(selected, r => { r.done[k] = r.done[k].filter(x => x !== n); if (on) r.done[k].push(n); });
+});
+panel.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  if (e.target.id === 'log-form') {
+    change(selected, r => { r.logs.push({ id: Date.now().toString(36), date: f.get('date'), memo: f.get('memo').trim() }); r.status = 'been'; });
+    $('log-memo').value = '';
+    return refresh();
+  }
+  const k = e.target.dataset.k, n = f.get('n').trim();
+  if (!n || allItems(byId[selected], k).includes(n)) return;
+  change(selected, r => { r.extra[k].push(n); });
+  refresh();
+  panel.querySelector(`form[data-k="${k}"] input`).focus({ preventScroll: true });
+});
+$('search').addEventListener('input', () => { if (!regions.length) return; if (!$('search').value.trim()) highlight(null); render(); });
+$('home').onclick = () => open(null, { focus: false });
+
+$('backup-close').onclick = () => $('backup').close();
+$('backup-copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('backup-text').value); $('backup-msg').textContent = '복사했어요.'; }
+  catch { $('backup-text').select(); $('backup-msg').textContent = '내용을 선택해 두었으니 직접 복사해 주세요.'; }
+};
+$('backup-load').onclick = () => {
+  let next;
+  try { next = clean(JSON.parse($('backup-text').value)); } catch { $('backup-msg').textContent = '백업 내용의 형식이 맞지 않아요. 복사한 내용 전체를 붙여 넣어 주세요.'; return; }
+  if (!Object.keys(next).length && Object.keys(records).length) { $('backup-msg').textContent = '불러올 기록이 없어서 지금 기록을 그대로 두었어요.'; return; }
+  records = next; save(); render();
+  $('backup-msg').textContent = '불러왔어요.';
+};
+
+/* ---------- 시작 ---------- */
+const fromHash = () => (location.hash.match(/^#r-(\d+)$/) || [])[1];
+const load = f => fetch(f).then(r => { if (!r.ok) throw new Error(f); return r.json(); });
+Promise.all([load('data/regions.json'), load('data/map.json')]).then(([r, m]) => {
+  regions = r; geo = m;
+  byId = Object.fromEntries(r.map(x => [x.id, x]));
+  drawMap();
+  setView(fitAll());
+  paint();
+  open(fromHash(), { focus: false });
+  let whole = fitAll().s;
+  const resize = new ResizeObserver(() => { const was = view.s <= whole * 1.01; whole = fitAll().s; setView(was ? fitAll() : { ...view }); });
+  resize.observe(svg);
+  addEventListener('hashchange', () => open(fromHash(), { focus: false }));
+}).catch(e => { console.error(e); $('score').textContent = '지도를 불러오지 못했어요. 새로고침해 주세요.'; });
