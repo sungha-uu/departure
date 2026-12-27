@@ -178,3 +178,21 @@ button:active{transform:scale(.97)}
   *,::before,::after{animation:none!important;transition:none!important}
   #drift{display:none}
 }
+
+/* 기록 저장 */
+#saved{margin:2px 0 0;font-size:14px;opacity:.9}
+#saved:empty{display:none}
+#notice{display:flex;align-items:center;gap:12px;padding:12px 24px;background:var(--field);border-bottom:1px solid var(--line);font-size:15px;line-height:1.4}
+#notice p{flex:1;margin:0}
+#notice button{flex:none}
+.stack{display:grid;gap:8px;margin-top:16px}
+.stack .main{background:var(--pop);border-color:var(--pop);color:var(--pop-ink);font-weight:700}
+.button{display:grid;place-items:center;min-height:44px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.button input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+.button:focus-within{outline:3px solid var(--pop);outline-offset:2px}
+#backup-msg:empty{display:none}
+dialog details{margin:16px 0}
+summary{min-height:44px;padding:9px 0;cursor:pointer;color:var(--soft)}
+dialog .row{margin-top:8px}
+#backup-close{width:100%}
+@media(max-width:760px){#notice{padding:12px 16px;position:sticky;top:0;z-index:3}}

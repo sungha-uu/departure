@@ -33,14 +33,15 @@ function clean(raw) {
   }
   return out;
 }
-let records = {}, canSave = true;
-try { records = clean(JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* 저장소를 못 쓰면 빈 기록으로 시작 */ }
+let records = {}, canSave = true, fresh = true; // fresh: 이 브라우저에 기록이 아직 없음
+try { const old = localStorage.getItem(KEY); fresh = old === null; records = clean(JSON.parse(old || '{}')); } catch { /* 저장소를 못 쓰면 빈 기록으로 시작 */ }
 const rec = id => records[id] || clean({ [id]: {} })[id];
 function change(id, fn) {
   const r = structuredClone(rec(id));
   fn(r);
   records[id] = r;
   save();
+  Disk.touch();
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(records)); canSave = true; } catch { canSave = false; }
@@ -325,7 +326,7 @@ function homeView() {
     <section><h3>시도별 현황</h3><ul class="bars">${provinces}</ul></section>
     <section><h3>가고 싶은 곳</h3>${wish ? `<div class="chips">${wish}</div>` : '<p class="sub">지역에서 ‘가고 싶음’을 누르면 여기에 모입니다.</p>'}</section>
     <section><h3>최근 여행 기록</h3>${logs ? `<ul class="logs">${logs}</ul>` : '<p class="sub">아직 기록이 없어요.</p>'}</section>
-    <section><button data-act="backup">기록 백업, 불러오기</button></section>
+    <section><button data-act="backup">기록 저장, 불러오기</button></section>
     <p class="note">명소는 모두 한국관광공사 대한민국구석구석(2025년 5월), 국가유산청 명단, 전국 표준데이터(2026년) 가운데 한 곳 이상에서 이름을 확인했습니다. 특산물은 농촌진흥청 지역특산물, 축제는 전국문화축제표준데이터와 한국관광공사 관광정보(축제 달력 사이트에서 옮김, 2026년 12월)가 바탕입니다. 음식은 그 지역 음식점 소개에 나오는지를 보았습니다. 확인하지 못한 항목에는 ‘확인 전’을 붙였습니다. 꽃과 단풍 시기, 축제 날짜는 해마다 달라지니 떠나기 전에 확인하세요. 지도 경계: 통계청 2018년 자료(southkorea-maps), 군위군은 대구로 반영.</p>`;
 }
 function themeView({ s, t }) {
@@ -374,7 +375,7 @@ panel.addEventListener('click', e => {
   if (act === 'open') return open(n);
   if (act === 'theme') { theme = { s: v, t: n }; render(); enter(); panel.scrollTop = 0; return; }
   if (act === 'province') { $('search').value = n; return render(); }
-  if (act === 'backup') { $('backup-text').value = JSON.stringify(records); $('backup-msg').textContent = ''; return $('backup').showModal(); }
+  if (act === 'backup') return openDisk();
   if (act === 'status') {
     const was = rec(selected).status;
     change(selected, r => { if (v) r.status = v; else delete r.status; });
@@ -414,18 +415,101 @@ panel.addEventListener('submit', e => {
 $('search').addEventListener('input', () => { if (!regions.length) return; if (!$('search').value.trim()) highlight(null); render(); });
 $('home').onclick = () => open(null, { focus: false });
 
+/* ---------- 기록 저장 ---------- */
+// 두 기록을 합친다. 어느 쪽 기록도 잃지 않게 더하기만 한다
+function merged(a, b) {
+  const out = structuredClone(a), both = (x, y) => [...new Set([...x, ...y])];
+  for (const [id, r] of Object.entries(b)) {
+    const o = out[id];
+    if (!o) { out[id] = r; continue; }
+    const s = [o.status, r.status];
+    o.status = s.includes('been') ? 'been' : s.includes('wish') ? 'wish' : undefined;
+    for (const [k] of KINDS) { o.done[k] = both(o.done[k], r.done[k]); o.extra[k] = both(o.extra[k], r.extra[k]); }
+    const key = l => [l.id, l.date, l.memo].join('|'), have = new Set(o.logs.map(key));
+    o.logs.push(...r.logs.filter(l => !have.has(key(l))));
+  }
+  return out;
+}
+function parseRecords(text) {
+  const raw = JSON.parse(text), out = clean(raw);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (Object.keys(raw).length && !Object.keys(out).length)) throw new Error('여행 기록 파일이 아님');
+  return out;
+}
+function addRecords(more) { records = merged(records, more); save(); if (regions.length) refresh(); }
+
+// 카카오톡 같은 앱 안에서 열면 기록이 그 앱에만 남고 파일 저장도 안 된다
+const ua = navigator.userAgent, inApp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|; wv\)/i.test(ua);
+const outside = /KAKAOTALK/i.test(ua) ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href.split('#')[0])
+  : /Android/.test(ua) ? `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end` : '';
+
+const clock = d => d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+function showDisk() {
+  const s = Disk.state, n = Disk.name, bar = $('notice');
+  $('saved').textContent = s === 'ready' ? `${n}에 자동 저장 중` + (Disk.savedAt ? `, ${clock(Disk.savedAt)} 저장` : '') : '';
+  const say = inApp ? ['앱 안에서 열려 있어요. 기록을 남기려면 크롬이나 삼성 인터넷, 사파리에서 열어 주세요.', outside && '브라우저로 열기', 'outside']
+    : s === 'locked' && Disk.unsaved ? [`지난 변경이 ${n}에 아직 저장되지 않았어요.`, '저장하기', 'unlock']
+    : s === 'refused' ? [`${n}에 저장하는 것이 꺼져 있어요. 기록은 이 브라우저에만 남아요.`, '다시 켜기', 'unlock']
+    : s === 'missing' ? [`${n} 파일을 찾을 수 없어요. 옮기거나 지웠다면 파일을 다시 정해 주세요.`, '파일 정하기', 'dialog']
+    : s === 'failed' ? [`${n}에 저장하지 못했어요. 저장 공간을 확인해 주세요.`, '다시 저장', 'unlock'] : null;
+  bar.hidden = !say;
+  if (say) {
+    bar.innerHTML = `<p>${esc(say[0])}</p>` + (say[1] ? `<button data-do="${say[2]}">${say[1]}</button>` : '');
+  }
+  $('disk-now').textContent = s === 'ready' ? `지금 ${n}에 자동으로 저장하고 있어요. 색칠하거나 메모를 남길 때마다 저장됩니다.`
+    : n ? `${n} 파일을 쓰고 있었지만 지금은 저장이 멈춰 있어요.`
+    : Disk.can ? '처음 한 번만 파일을 정하면, 그다음부터는 색칠하거나 메모를 남길 때마다 그 파일에 자동으로 저장돼요.'
+    : '기록은 이 브라우저에 자동으로 저장돼요. 다만 이 브라우저에서는 파일 자동 저장이 되지 않으니, 가끔 파일로 내보내 두세요.';
+}
+function openDisk(ask) {
+  $('backup-title').textContent = ask ? '이 기록을 휴대폰 파일로 저장할까요?' : '기록 저장';
+  $('backup-text').value = JSON.stringify(records);
+  $('backup-msg').textContent = '';
+  $('backup-close').textContent = ask ? '나중에' : '닫기';
+  showDisk();
+  if (!$('backup').open) $('backup').showModal();
+}
+const tell = m => { $('backup-msg').textContent = m; };
+for (const x of document.querySelectorAll('[data-disk]')) x.hidden = (x.dataset.disk === 'auto') !== Disk.can;
+async function pick(fn, good) {
+  tell('');
+  try {
+    if (await fn()) { tell(good()); $('backup-close').textContent = '닫기'; }
+    else tell('파일에 저장할 수 있게 허락해 주세요.');
+  } catch (e) {
+    if (e.name === 'AbortError') return; // 고르다가 취소함
+    console.warn(e);
+    tell(e instanceof SyntaxError || /여행 기록/.test(e.message) ? '여행 기록 파일이 아니에요. 다른 파일을 골라 주세요.' : '파일을 열지 못했어요. 다른 위치나 파일로 다시 해 주세요.');
+  }
+}
+$('disk-new').onclick = () => pick(Disk.create, () => `이제 ${Disk.name}에 자동으로 저장돼요.`);
+$('disk-open').onclick = () => pick(Disk.open, () => `${Disk.name}의 기록을 불러와 합쳤어요. 이제 이 파일에 자동으로 저장돼요.`);
+$('disk-down').onclick = () => { Disk.download(); tell('파일로 내보냈어요. 내려받은 파일을 잘 보관해 주세요.'); };
+$('disk-load').onchange = e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) pick(async () => { await Disk.load(f); return true; }, () => '파일의 기록을 불러와 합쳤어요.');
+};
+$('notice').onclick = e => {
+  const what = e.target.dataset.do;
+  if (what === 'unlock') Disk.unlock();
+  if (what === 'dialog') openDisk();
+  if (what === 'outside') location.href = outside;
+};
 $('backup-close').onclick = () => $('backup').close();
 $('backup-copy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('backup-text').value); $('backup-msg').textContent = '복사했어요.'; }
-  catch { $('backup-text').select(); $('backup-msg').textContent = '내용을 선택해 두었으니 직접 복사해 주세요.'; }
+  try { await navigator.clipboard.writeText($('backup-text').value); tell('복사했어요.'); }
+  catch { $('backup-text').select(); tell('내용을 선택해 두었으니 직접 복사해 주세요.'); }
 };
-$('backup-load').onclick = () => {
-  let next;
-  try { next = clean(JSON.parse($('backup-text').value)); } catch { $('backup-msg').textContent = '백업 내용의 형식이 맞지 않아요. 복사한 내용 전체를 붙여 넣어 주세요.'; return; }
-  if (!Object.keys(next).length && Object.keys(records).length) { $('backup-msg').textContent = '불러올 기록이 없어서 지금 기록을 그대로 두었어요.'; return; }
-  records = next; save(); render();
-  $('backup-msg').textContent = '불러왔어요.';
+$('backup-paste').onclick = () => {
+  try { addRecords(parseRecords($('backup-text').value)); Disk.touch(); tell('불러와 합쳤어요.'); }
+  catch { tell('백업 내용의 형식이 맞지 않아요. 복사한 내용 전체를 붙여 넣어 주세요.'); }
 };
+// 다른 탭에서 바꾼 기록을 이 탭이 옛 내용으로 덮어쓰지 않게 맞춘다
+addEventListener('storage', e => {
+  if (e.key !== KEY || !e.newValue) return;
+  try { records = clean(JSON.parse(e.newValue)); } catch { return; }
+  if (regions.length) { paint(); refresh(); }
+});
 
 /* ---------- 시작 ---------- */
 const fromHash = () => (location.hash.match(/^#r-(\d+)$/) || [])[1];
@@ -443,6 +527,10 @@ Promise.all([load('data/regions.json'), load('data/map.json')]).then(([r, m]) =>
   setView(fitAll());
   paint();
   open(fromHash(), { focus: false });
+  Disk.start({
+    text: () => JSON.stringify(records), parse: parseRecords, merge: addRecords, today, changed: showDisk,
+    ask: () => setTimeout(() => openDisk(true), 1100) // 색칠되는 모습을 본 다음 묻는다
+  }, fresh).then(showDisk);
   let whole = fitAll().s;
   const resize = new ResizeObserver(() => { const was = view.s <= whole * 1.01; whole = fitAll().s; setView(was ? fitAll() : { ...view }); });
   resize.observe(svg);
