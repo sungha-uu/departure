@@ -103,7 +103,9 @@ dialog h2{font-size:28px}
 #map text{paint-order:stroke;stroke:light-dark(#fff,#0b444b);stroke-width:.22em;stroke-linejoin:round}
 #map text.on{stroke:#fff}
 #zoom button{border:1px solid var(--edge)}
-#sea.near header,#sea.near #legend{background:var(--sea);border-radius:10px;box-shadow:0 0 0 12px var(--sea)}
+/* 확대해서 땅과 겹쳐도 지도를 가리지 않고 읽히게, 바탕 상자 대신 글자에 바다색 테두리를 두른다 */
+#sea header,#legend{-webkit-text-stroke:5px var(--sea);paint-order:stroke fill;stroke-linejoin:round;text-shadow:0 0 6px var(--sea)}
+#legend i{box-shadow:0 0 0 2px var(--sea)}
 
 /* 계절 */
 :root[data-season=봄]{--sea:light-dark(#2f8f7f,#0d423b)}

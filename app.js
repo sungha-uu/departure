@@ -117,9 +117,9 @@ function paint() {
 
 const size = () => ({ w: svg.clientWidth || 1, h: svg.clientHeight || 1 });
 function fitAll() {
-  const { w, h } = size(), narrow = w < 560;
-  // 제목과 겹치지 않도록 위쪽 여백을 둔다
-  const top = narrow ? 140 : 20, bottom = 16, side = 12;
+  const { w, h } = size();
+  // 좁은 화면에서는 제목과 겹치지 않도록 위쪽 여백을 둔다
+  const top = w <= 760 ? 124 : 20, bottom = 16, side = 12;
   const s = Math.min((w - side * 2) / geo.width, (h - top - bottom) / geo.height);
   return { s, x: geo.width / 2 - w / 2 / s, y: -top / s - ((h - top - bottom) / s - geo.height) / 2 };
 }
@@ -129,7 +129,6 @@ function setView(v) {
   v.x = Math.min(Math.max(v.x, -w / v.s / 2), geo.width - w / v.s / 2);
   v.y = Math.min(Math.max(v.y, -h / v.s / 2), geo.height - h / v.s / 2);
   view = v;
-  $('sea').classList.toggle('near', v.s > min * 1.05);
   svg.setAttribute('viewBox', `${v.x} ${v.y} ${w / v.s} ${h / v.s}`);
   drawLabels();
 }
@@ -448,9 +447,9 @@ function showDisk() {
   $('saved').textContent = s === 'ready' ? `${n}에 자동 저장 중` + (Disk.savedAt ? `, ${clock(Disk.savedAt)} 저장` : '') : '';
   const say = inApp ? ['앱 안에서 열려 있어요. 기록을 남기려면 크롬이나 삼성 인터넷, 사파리에서 열어 주세요.', outside && '브라우저로 열기', 'outside']
     : s === 'locked' && Disk.unsaved ? [`지난 변경이 ${n}에 아직 저장되지 않았어요.`, '저장하기', 'unlock']
-    : s === 'refused' ? [`${n}에 저장하는 것이 꺼져 있어요. 기록은 이 브라우저에만 남아요.`, '다시 켜기', 'unlock']
-    : s === 'missing' ? [`${n} 파일을 찾을 수 없어요. 옮기거나 지웠다면 파일을 다시 정해 주세요.`, '파일 정하기', 'dialog']
-    : s === 'failed' ? [`${n}에 저장하지 못했어요. 저장 공간을 확인해 주세요.`, '다시 저장', 'unlock'] : null;
+    : s === 'refused' ? [`${n}에 저장하는 것이 꺼져 있어요. 기록은 이 브라우저에만 남아요.`, '저장 켜기', 'dialog']
+    : s === 'missing' ? [`${n} 파일이 없어졌어요. 기록은 이 브라우저에 남아 있으니 파일만 다시 만들면 돼요.`, '파일 다시 만들기', 'dialog']
+    : s === 'failed' ? [`${n}에 저장하지 못했어요. 기록은 이 브라우저에 남아 있어요.`, '파일 다시 만들기', 'dialog'] : null;
   bar.hidden = !say;
   if (say) {
     bar.innerHTML = `<p>${esc(say[0])}</p>` + (say[1] ? `<button data-do="${say[2]}">${say[1]}</button>` : '');
@@ -461,17 +460,22 @@ function showDisk() {
 let diskView = 'manage', doneText = '';
 function drawDisk() {
   const s = Disk.state, n = Disk.name, v = diskView, end = v === 'done' || v === 'busy';
-  const linked = n && s !== 'missing'; // 기록 파일은 하나만 쓴다. 이미 있으면 새로 만들기를 권하지 않는다
-  $('backup-title').textContent = v === 'done' ? (Disk.can ? '저장 준비가 끝났어요' : '불러왔어요') : v === 'busy' ? '저장하는 중이에요' : v === 'ask' ? '이 기록을 휴대폰 파일로 저장할까요?' : '기록 저장';
+  // 기록 파일은 하나만 쓴다. 잘 저장되고 있으면 새로 만들기를 권하지 않고, 저장에 실패했을 때만 다시 만들 수 있게 한다
+  const lost = s === 'missing' || s === 'failed', linked = n && !lost;
+  $('backup-title').textContent = v === 'done' ? (Disk.can ? '저장 준비가 끝났어요' : '불러왔어요') : v === 'busy' ? '저장하는 중이에요' : lost ? '기록 파일을 다시 만들어 주세요' : v === 'ask' ? '이 기록을 휴대폰 파일로 저장할까요?' : '기록 저장';
+  if (s === 'ready') toldBroken = false;
   $('disk-now').textContent = v === 'done' ? doneText : v === 'busy' ? '잠시만 기다려 주세요.'
     : s === 'ready' ? `지금 ${n}에 자동으로 저장하고 있어요. 색칠하거나 메모를 남길 때마다 저장되니 따로 하실 일은 없어요.`
-    : s === 'missing' ? `${n} 파일을 찾을 수 없어요. 옮긴 파일을 다시 고르거나 새로 만들어 주세요.`
+    : lost ? `${n}${s === 'missing' ? ' 파일이 없어졌어요' : '에 저장하지 못했어요'}. 색칠한 기록은 이 브라우저에 그대로 남아 있어요. 새 파일을 만들면 지금 기록이 모두 들어가고, 다시 자동으로 저장돼요.`
     : n ? `${n} 파일을 쓰고 있었지만 지금은 저장이 멈춰 있어요.`
     : Disk.can ? '처음 한 번만 파일을 정하면, 그다음부터는 색칠하거나 메모를 남길 때마다 그 파일에 자동으로 저장돼요.'
     : '기록은 이 브라우저에 자동으로 저장돼요. 다만 이 브라우저에서는 파일 자동 저장이 되지 않으니, 가끔 파일로 내보내 두세요.';
-  $('disk-first').hidden = end || !Disk.can || !!linked;
-  $('disk-resume').hidden = end || !linked || s === 'ready';
+  $('disk-first').hidden = end || !Disk.can || (!!linked && s !== 'refused');
+  $('disk-resume').hidden = end || !n || s === 'ready' || s === 'missing';
   $('disk-manual').hidden = end || Disk.can;
+  $('disk-resume').textContent = s === 'failed' ? '같은 파일에 다시 저장' : '저장 다시 켜기';
+  $('disk-new').classList.toggle('main', s !== 'refused');
+  $('disk-resume').classList.toggle('main', s !== 'failed');
   $('disk-more').hidden = end || v === 'ask';
   $('disk-other').hidden = !linked;
   $('backup-close').hidden = v === 'busy';
@@ -488,6 +492,13 @@ function openDisk(ask) {
   if (!$('backup').open) $('backup').showModal();
 }
 const tell = m => { $('backup-msg').textContent = m; };
+// 저장에 실패하면 원인과 상관없이 다시 만드는 창을 띄운다. 닫은 뒤에는 위쪽 알림만 남긴다
+let toldBroken = false;
+function diskBroken() {
+  if (toldBroken || picking || $('backup').open) return;
+  toldBroken = true;
+  openDisk();
+}
 let picking = false;
 async function pick(fn, good) {
   if (picking) return;
@@ -553,7 +564,7 @@ Promise.all([load('data/regions.json'), load('data/map.json')]).then(([r, m]) =>
   paint();
   open(fromHash(), { focus: false });
   Disk.start({
-    text: () => JSON.stringify(records), parse: parseRecords, merge: addRecords, today, changed: showDisk,
+    text: () => JSON.stringify(records), parse: parseRecords, broken: diskBroken, merge: addRecords, today, changed: showDisk,
     ask: () => setTimeout(() => openDisk(true), 1100) // 색칠되는 모습을 본 다음 묻는다
   }, fresh).then(showDisk);
   let whole = fitAll().s;

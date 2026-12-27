@@ -7,7 +7,7 @@ const Disk = (() => {
   const can = 'showSaveFilePicker' in window && window === window.top;
   const NAME = '여행기록.json', DIRTY = 'departure:unsaved', LATER = 'departure:ask-later';
   const flag = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* 저장소를 못 쓰면 넘어간다 */ } return null; };
-  let host, handle = null, state = 'none'; // none | ready | locked(허락 필요) | refused | failed | missing
+  let host, handle = null, state = 'none'; // none | ready | locked(허락 필요) | refused(거절) | missing(파일 없음) | failed(그 밖의 실패)
   let mergeFirst = false, savedAt = null, timer = 0, queue = Promise.resolve();
 
   /* 파일을 기억해 두는 곳 */
@@ -27,6 +27,16 @@ const Disk = (() => {
     const text = await (await h.getFile()).text();
     return text.trim() ? host.parse(text) : {};
   }
+  // 파일을 지웠을 때 나는 오류 이름은 기기마다 달라서, 이름을 믿지 않고 허락과 파일을 직접 확인한다
+  async function fail(e) {
+    let p = 'granted';
+    try { p = await handle.queryPermission({ mode: 'readwrite' }); } catch { /* 아래에서 실패로 다룬다 */ }
+    if (e.name === 'NotAllowedError' && p === 'prompt') return set('locked');
+    let gone = e.name === 'NotFoundError';
+    if (!gone) try { await handle.getFile(); } catch { gone = true; }
+    set(p === 'denied' ? 'refused' : gone ? 'missing' : 'failed');
+    host.broken();
+  }
   function write() {
     clearTimeout(timer);
     return queue = queue.then(async () => {
@@ -41,13 +51,14 @@ const Disk = (() => {
         set('ready');
       } catch (e) {
         console.warn('파일 저장 실패', e);
-        set(e.name === 'NotAllowedError' ? 'locked' : e.name === 'NotFoundError' ? 'missing' : 'failed');
+        await fail(e);
       }
     });
   }
   // 누르는 동작 안에서 불러야 허락 창이 뜬다
   async function unlock() {
-    try { set(await handle.requestPermission({ mode: 'readwrite' }) === 'granted' ? 'ready' : 'refused'); } catch { set('locked'); }
+    try { set(await handle.requestPermission({ mode: 'readwrite' }) === 'granted' ? 'ready' : 'refused'); }
+    catch (e) { if (e.name === 'SecurityError') return set('locked'); return fail(e); } // SecurityError: 누르는 동작 밖에서 불림
     if (state === 'ready') await write();
   }
   async function use(h) {
@@ -73,7 +84,9 @@ const Disk = (() => {
       let p = 'prompt';
       try { p = await handle.queryPermission({ mode: 'readwrite' }); } catch { /* 아래에서 다시 묻는다 */ }
       set(p === 'granted' ? 'ready' : 'locked');
-      if (state === 'ready' && (fresh || flag(DIRTY))) write();
+      if (state !== 'ready') return;
+      if (fresh || flag(DIRTY)) return write();
+      try { await handle.getFile(); } catch { set('missing'); } // 그사이 파일을 지웠으면 바로 알린다
     },
     /* 기록이 바뀔 때마다 부른다 */
     touch() {
