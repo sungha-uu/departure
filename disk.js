@@ -90,14 +90,17 @@ const Disk = (() => {
     },
     unlock,
     /* 새 파일 만들기 */
-    async create() {
-      await use(await showSaveFilePicker({ suggestedName: NAME, types: [{ description: '여행 기록', accept: { 'application/json': ['.json'] } }] }));
+    async create(busy) {
+      const h = await showSaveFilePicker({ suggestedName: NAME, types: [{ description: '여행 기록', accept: { 'application/json': ['.json'] } }] });
+      busy();
+      await use(h);
       await write();
       return state === 'ready';
     },
     /* 전에 쓰던 파일을 골라 기록을 합치고 이어서 저장 */
-    async open() {
+    async open(busy) {
       const [h] = await showOpenFilePicker();
+      busy();
       const old = await read(h); // 여행 기록이 아니면 여기서 멈춘다
       if (await h.requestPermission({ mode: 'readwrite' }) !== 'granted') { host.merge(old); return false; }
       host.merge(old);

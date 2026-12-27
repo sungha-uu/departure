@@ -455,34 +455,59 @@ function showDisk() {
   if (say) {
     bar.innerHTML = `<p>${esc(say[0])}</p>` + (say[1] ? `<button data-do="${say[2]}">${say[1]}</button>` : '');
   }
-  $('disk-now').textContent = s === 'ready' ? `지금 ${n}에 자동으로 저장하고 있어요. 색칠하거나 메모를 남길 때마다 저장됩니다.`
+  drawDisk();
+}
+/* 저장 창. ask: 처음 색칠한 뒤 묻기, manage: 메뉴에서 열기, busy: 파일에 쓰는 중, done: 끝났다는 안내와 확인만 */
+let diskView = 'manage', doneText = '';
+function drawDisk() {
+  const s = Disk.state, n = Disk.name, v = diskView, end = v === 'done' || v === 'busy';
+  const linked = n && s !== 'missing'; // 기록 파일은 하나만 쓴다. 이미 있으면 새로 만들기를 권하지 않는다
+  $('backup-title').textContent = v === 'done' ? (Disk.can ? '저장 준비가 끝났어요' : '불러왔어요') : v === 'busy' ? '저장하는 중이에요' : v === 'ask' ? '이 기록을 휴대폰 파일로 저장할까요?' : '기록 저장';
+  $('disk-now').textContent = v === 'done' ? doneText : v === 'busy' ? '잠시만 기다려 주세요.'
+    : s === 'ready' ? `지금 ${n}에 자동으로 저장하고 있어요. 색칠하거나 메모를 남길 때마다 저장되니 따로 하실 일은 없어요.`
+    : s === 'missing' ? `${n} 파일을 찾을 수 없어요. 옮긴 파일을 다시 고르거나 새로 만들어 주세요.`
     : n ? `${n} 파일을 쓰고 있었지만 지금은 저장이 멈춰 있어요.`
     : Disk.can ? '처음 한 번만 파일을 정하면, 그다음부터는 색칠하거나 메모를 남길 때마다 그 파일에 자동으로 저장돼요.'
     : '기록은 이 브라우저에 자동으로 저장돼요. 다만 이 브라우저에서는 파일 자동 저장이 되지 않으니, 가끔 파일로 내보내 두세요.';
+  $('disk-first').hidden = end || !Disk.can || !!linked;
+  $('disk-resume').hidden = end || !linked || s === 'ready';
+  $('disk-manual').hidden = end || Disk.can;
+  $('disk-more').hidden = end || v === 'ask';
+  $('disk-other').hidden = !linked;
+  $('backup-close').hidden = v === 'busy';
+  $('backup-close').textContent = v === 'done' ? '확인' : v === 'ask' ? '나중에' : '닫기';
+  $('backup-close').classList.toggle('main', v === 'done');
 }
+function viewDisk(v) { diskView = v; drawDisk(); }
 function openDisk(ask) {
-  $('backup-title').textContent = ask ? '이 기록을 휴대폰 파일로 저장할까요?' : '기록 저장';
   $('backup-text').value = JSON.stringify(records);
-  $('backup-msg').textContent = '';
-  $('backup-close').textContent = ask ? '나중에' : '닫기';
+  $('disk-more').open = false;
+  tell('');
+  diskView = ask ? 'ask' : 'manage';
   showDisk();
   if (!$('backup').open) $('backup').showModal();
 }
 const tell = m => { $('backup-msg').textContent = m; };
-for (const x of document.querySelectorAll('[data-disk]')) x.hidden = (x.dataset.disk === 'auto') !== Disk.can;
+let picking = false;
 async function pick(fn, good) {
+  if (picking) return;
+  picking = true;
+  const before = diskView;
   tell('');
   try {
-    if (await fn()) { tell(good()); $('backup-close').textContent = '닫기'; }
-    else tell('파일에 저장할 수 있게 허락해 주세요.');
+    if (await fn(() => viewDisk('busy'))) { doneText = good(); viewDisk('done'); $('backup-close').focus(); }
+    else { viewDisk('manage'); tell('아직 저장되지 않았어요. 파일에 저장할 수 있게 허락해 주세요.'); }
   } catch (e) {
+    viewDisk(before);
     if (e.name === 'AbortError') return; // 고르다가 취소함
     console.warn(e);
     tell(e instanceof SyntaxError || /여행 기록/.test(e.message) ? '여행 기록 파일이 아니에요. 다른 파일을 골라 주세요.' : '파일을 열지 못했어요. 다른 위치나 파일로 다시 해 주세요.');
-  }
+  } finally { picking = false; }
 }
-$('disk-new').onclick = () => pick(Disk.create, () => `이제 ${Disk.name}에 자동으로 저장돼요.`);
-$('disk-open').onclick = () => pick(Disk.open, () => `${Disk.name}의 기록을 불러와 합쳤어요. 이제 이 파일에 자동으로 저장돼요.`);
+$('disk-new').onclick = () => pick(Disk.create, () => `${Disk.name} 파일을 만들었어요. 이제부터 색칠하거나 메모를 남기면 여기에 자동으로 저장돼요.`);
+const resume = () => pick(Disk.open, () => `${Disk.name}의 기록을 불러왔어요. 이제부터 이 파일에 자동으로 저장돼요.`);
+$('disk-open').onclick = $('disk-other').onclick = resume;
+$('disk-resume').onclick = () => pick(async () => { await Disk.unlock(); return Disk.state === 'ready'; }, () => `${Disk.name}에 다시 자동으로 저장돼요.`);
 $('disk-down').onclick = () => { Disk.download(); tell('파일로 내보냈어요. 내려받은 파일을 잘 보관해 주세요.'); };
 $('disk-load').onchange = e => {
   const f = e.target.files[0];
