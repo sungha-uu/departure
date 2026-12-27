@@ -26,7 +26,7 @@ h1{font-size:clamp(28px,3.4vw,46px)}
 #score{margin:8px 0 0;font-size:17px}
 #map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 #map.drag{cursor:grabbing}
-#map path{fill:var(--land);stroke:var(--edge);stroke-width:.8;vector-effect:non-scaling-stroke;cursor:pointer;transition:fill .25s}
+#map path{fill:var(--land);stroke:var(--edge);stroke-width:.8;vector-effect:non-scaling-stroke;cursor:pointer;transition:fill .35s,opacity .3s}
 #map path.wish{fill:var(--wish)}
 #map path.been{fill:var(--c);stroke:#fff}
 #map path.dim{opacity:.28}
@@ -98,7 +98,6 @@ dialog h2{font-size:28px}
   #find{padding:16px}
   #panel{padding:20px 16px 40px;overflow:visible;scroll-margin-top:0}
 }
-@media(prefers-reduced-motion:reduce){#map path{transition:none}}
 
 /* 지도 위 글자가 땅과 바다 어디서든 읽히게 */
 #map text{paint-order:stroke;stroke:light-dark(#fff,#0b444b);stroke-width:.22em;stroke-linejoin:round}
@@ -145,3 +144,37 @@ form.add{margin-top:12px}
 form.add select{flex:none}
 #log-form{grid-template-columns:minmax(0,1fr) auto}
 #log-form textarea{grid-column:1/-1}
+
+/* 움직임 */
+#drift{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#drift i{position:absolute;top:-20px;width:8px;height:8px;border-radius:50%;background:#fff;opacity:.5;scale:var(--z);animation:fall 20s linear infinite}
+:root[data-season=봄] #drift i{width:11px;height:8px;border-radius:80% 0 80% 20%;background:#ffc9da;opacity:.75}
+:root[data-season=여름] #drift i{width:10px;height:10px;background:none;border:1.5px solid #fff;opacity:.4;animation-direction:reverse}
+:root[data-season=가을] #drift i{width:12px;height:9px;border-radius:0 80% 10% 80%;background:#f0a24e;opacity:.75}
+@keyframes fall{to{transform:translate(var(--dx),calc(100vh + 40px)) rotate(300deg)}}
+#map.intro path[data-id]{animation:rise .6s var(--wait) cubic-bezier(.2,.8,.3,1) backwards}
+#map.intro g:last-of-type{animation:fade .5s .8s backwards}
+#map .pop{transform-box:fill-box;transform-origin:center;animation:pop .55s cubic-bezier(.3,1.5,.5,1)}
+#map #ring.on{animation:ring .45s ease-out}
+#map .wave{fill:none;stroke-width:5;vector-effect:non-scaling-stroke;pointer-events:none}
+#score.bump{transform-origin:left;animation:bump .5s ease-out}
+.enter>*{animation:enter .45s cubic-bezier(.2,.8,.3,1) backwards}
+.enter>:nth-child(2){animation-delay:.05s}
+.enter>:nth-child(3){animation-delay:.1s}
+.enter>:nth-child(4){animation-delay:.15s}
+.enter>:nth-child(n+5){animation-delay:.2s}
+.enter .bars i::before{transform-origin:left;animation:grow .7s .25s cubic-bezier(.2,.8,.3,1) backwards}
+button{transition:background .2s,border-color .2s,transform .12s}
+button:active{transform:scale(.97)}
+.rows li,.rows a{transition:background .2s,border-color .2s,color .2s}
+@keyframes rise{from{opacity:0;transform:translateY(-14px)}}
+@keyframes fade{from{opacity:0}}
+@keyframes pop{40%{transform:scale(1.18)}}
+@keyframes ring{from{stroke-width:16;stroke-opacity:0}}
+@keyframes bump{40%{transform:scale(1.12)}}
+@keyframes enter{from{opacity:0;transform:translateY(12px)}}
+@keyframes grow{from{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){
+  *,::before,::after{animation:none!important;transition:none!important}
+  #drift{display:none}
+}

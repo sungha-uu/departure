@@ -48,6 +48,36 @@ function save() {
 }
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
 
+/* ---------- 움직임 ----------
+   기기에서 '동작 줄이기'를 켜면 모두 멈춘다 */
+const still = matchMedia('(prefers-reduced-motion:reduce)');
+const ease = t => 1 - (1 - t) ** 3;
+function tween(ms, step, done) {
+  if (still.matches) { step(1); done?.(); return () => {}; }
+  const t0 = performance.now();
+  let job = requestAnimationFrame(function tick(now) {
+    const t = Math.min(Math.max((now - t0) / ms, 0), 1);
+    step(ease(t));
+    if (t < 1) job = requestAnimationFrame(tick); else done?.();
+  });
+  return () => cancelAnimationFrame(job);
+}
+// 같은 효과를 다시 틀 수 있게 클래스를 떼었다 붙인다
+function play(el, name) {
+  el.classList.remove(name);
+  void el.getBoundingClientRect();
+  el.classList.add(name);
+  el.addEventListener('animationend', e => { if (e.target === el) el.classList.remove(name); }, { once: true });
+}
+// 바다에 계절마다 다른 것이 천천히 떠다닌다: 꽃잎, 물방울, 낙엽, 눈
+function drift() {
+  const rand = (a, b) => a + Math.random() * (b - a);
+  $('drift').innerHTML = Array.from({ length: 18 }, () => {
+    const d = rand(16, 30);
+    return `<i style="left:${rand(0, 100).toFixed(1)}%;--z:${rand(.6, 1.3).toFixed(2)};--dx:${rand(-60, 60).toFixed(0)}px;animation-duration:${d.toFixed(1)}s;animation-delay:-${rand(0, d).toFixed(1)}s"></i>`;
+  }).join('');
+}
+
 /* ---------- 지도 ---------- */
 let regions = [], byId = {}, geo, view, selected = null;
 const season = monthSeason(new Date().getMonth() + 1);
@@ -61,7 +91,10 @@ function drawMap() {
   for (const r of regions) {
     const p = paths[r.id] = node('path', { d: geo.shapes[r.id].d, 'data-id': r.id, tabindex: 0, role: 'button' }, land);
     p.style.setProperty('--c', COLORS[r.province]);
+    p.style.setProperty('--wait', Math.round(geo.shapes[r.id].at[1] * .7) + 'ms'); // 북쪽부터 차례로 나타난다
   }
+  svg.classList.add('intro');
+  setTimeout(() => svg.classList.remove('intro'), 1600);
   const u = paths['37430'].getBBox();
   node('rect', { id: 'inset', x: u.x - 14, y: u.y - 14, width: u.width + 28, height: u.height + 28, rx: 6 }, svg);
   ring = node('path', { id: 'ring' }, svg);
@@ -103,6 +136,17 @@ function zoomAt(f, px, py) {
   const max = fitAll().s, s = Math.min(Math.max(view.s * f, max), max * 14);
   setView({ s, x: view.x + px / view.s - px / s, y: view.y + py / view.s - py / s });
 }
+let stopGlide = () => {};
+function glide(to) {
+  stopGlide();
+  const from = { ...view };
+  stopGlide = tween(320, k => {
+    // 배율은 비율로, 위치는 화면 가운데를 기준으로 옮겨야 자연스럽다
+    const s = from.s * (to.s / from.s) ** k, { w, h } = size();
+    const c = (a, b, len) => (a + len / 2 / from.s) + ((b + len / 2 / to.s) - (a + len / 2 / from.s)) * k - len / 2 / s;
+    setView({ s, x: c(from.x, to.x, w), y: c(from.y, to.y, h) });
+  });
+}
 let labelJob = 0;
 function drawLabels() {
   if (labelJob) return;
@@ -125,7 +169,7 @@ function drawLabels() {
 const fingers = new Map();
 let moved = 0;
 const at = e => { const b = svg.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
-svg.addEventListener('pointerdown', e => { if (!view || e.button) return; if (!fingers.size) moved = 0; fingers.set(e.pointerId, at(e)); });
+svg.addEventListener('pointerdown', e => { if (!view || e.button) return; stopGlide(); if (!fingers.size) moved = 0; fingers.set(e.pointerId, at(e)); });
 addEventListener('pointermove', e => {
   if (!fingers.has(e.pointerId)) return;
   const old = fingers.get(e.pointerId), now = at(e);
@@ -141,9 +185,16 @@ addEventListener('pointermove', e => {
   fingers.set(e.pointerId, now);
 });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { fingers.delete(e.pointerId); if (!fingers.size) svg.classList.remove('drag'); });
-svg.addEventListener('click', e => { const id = e.target.dataset?.id; if (id && moved <= 5) open(id); });
-svg.addEventListener('keydown', e => { const id = e.target.dataset?.id; if (id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(id); } });
-svg.addEventListener('wheel', e => { if (!view) return; e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0016)), ...at(e)); }, { passive: false });
+// 고른 지역을 한 번 더 누르거나 바다를 누르면 선택을 푼다
+const toggle = id => id && id !== selected ? open(id) : open(null, { focus: false });
+svg.addEventListener('click', e => {
+  if (moved > 5 || !regions.length) return;
+  const id = e.target.dataset?.id;
+  if (id || selected || theme || $('search').value) toggle(id);
+});
+addEventListener('keydown', e => { if (e.key === 'Escape' && selected && !$('backup').open && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) toggle(null); });
+svg.addEventListener('keydown', e => { const id = e.target.dataset?.id; if (id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(id); } });
+svg.addEventListener('wheel', e => { if (!view) return; e.preventDefault(); stopGlide(); zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0016)), ...at(e)); }, { passive: false });
 svg.addEventListener('pointermove', e => {
   const id = e.target.dataset?.id, tip = $('tip');
   tip.hidden = !id || e.pointerType !== 'mouse' || fingers.size > 0;
@@ -154,10 +205,14 @@ svg.addEventListener('pointermove', e => {
   tip.style.top = Math.max(y - 38, 6) + 'px';
 });
 svg.addEventListener('pointerleave', () => { $('tip').hidden = true; });
-const mid = f => { const { w, h } = size(); if (view) zoomAt(f, w / 2, h / 2); };
+const mid = f => {
+  if (!view) return;
+  const { w, h } = size(), min = fitAll().s, s = Math.min(Math.max(view.s * f, min), min * 14);
+  glide({ s, x: view.x + w / 2 / view.s - w / 2 / s, y: view.y + h / 2 / view.s - h / 2 / s });
+};
 $('zoom-in').onclick = () => mid(1.6);
 $('zoom-out').onclick = () => mid(1 / 1.6);
-$('zoom-reset').onclick = () => view && setView(fitAll());
+$('zoom-reset').onclick = () => view && glide(fitAll());
 
 /* ---------- 오른쪽 패널 ---------- */
 const panel = $('panel');
@@ -189,14 +244,33 @@ function open(id, { focus = true } = {}) {
   $('search').value = '';
   highlight(null);
   ring.setAttribute('d', selected ? geo.shapes[selected].d : '');
+  if (selected) play(ring, 'on');
   const hash = selected ? '#r-' + selected : '#all';
   if (location.hash !== hash && (selected || location.hash)) history.replaceState(null, '', hash);
   render();
+  enter();
   drawLabels();
   panel.scrollTop = 0;
-  if (focus && innerWidth <= 760) $('side').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  if (focus && innerWidth <= 760) $('side').scrollIntoView({ behavior: still.matches ? 'auto' : 'smooth' });
 }
-let theme = null;
+let theme = null, enterJob = 0;
+// 새 화면으로 넘어갈 때만 내용이 차례로 올라온다. 체크나 저장으로 다시 그릴 때는 움직이지 않는다
+function enter() {
+  panel.classList.add('enter');
+  clearTimeout(enterJob);
+  enterJob = setTimeout(() => panel.classList.remove('enter'), 900);
+  const big = panel.querySelector('.big b'), n = big && parseInt(big.textContent);
+  if (n) tween(700, k => { big.textContent = Math.round(n * k) + '%'; });
+}
+// 다녀온 곳이 되는 순간 지역이 톡 튀며 색이 번진다
+function celebrate(id) {
+  play(paths[id], 'pop');
+  play($('score'), 'bump');
+  if (still.matches) return;
+  const [cx, cy] = geo.shapes[id].at, c = node('circle', { class: 'wave', cx, cy, r: 0 }, svg);
+  c.style.stroke = COLORS[byId[id].province];
+  tween(900, k => { c.setAttribute('r', 90 * k); c.style.opacity = 1 - k; }, () => c.remove());
+}
 function render() {
   const q = $('search').value.trim();
   if (q || selected) theme = null;
@@ -245,7 +319,7 @@ function homeView() {
   const logs = regions.flatMap(r => rec(r.id).logs.map(l => ({ ...l, r }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8)
     .map(l => `<li><div class="head"><button class="go" data-act="open" data-n="${l.r.id}">${esc(l.r.name)}</button><span>${l.date.replaceAll('-', '. ')}</span></div>${l.memo ? `<p>${esc(l.memo)}</p>` : ''}</li>`).join('');
   return `<div class="big"><b>${Math.round(been / regions.length * 100)}%</b><span>${been ? `${regions.length - been}곳 남았어요` : '첫 여행지를 골라 색칠해 보세요'}</span></div>
-    <p class="sub">지도에서 지역을 누르면 명소, 특산물, 추천 음식이 나오고 다녀온 곳으로 표시할 수 있어요.</p>
+    <p class="sub">지도에서 지역을 누르면 명소, 특산물, 추천 음식이 나오고 다녀온 곳으로 표시할 수 있어요. 한 번 더 누르거나 바다를 누르면 선택이 풀려요.</p>
     <section><h3>계절마다 가기 좋은 곳</h3><ul class="themes">${SEASONS.map(s => `<li>${tag(s)}<div>${THEMES[s].map(t => `<button data-act="theme" data-v="${s}" data-n="${t}">${t}</button>`).join('')}</div></li>`).join('')}</ul></section>
     ${soonFestivals()}
     <section><h3>시도별 현황</h3><ul class="bars">${provinces}</ul></section>
@@ -286,6 +360,7 @@ function highlight(ids) { for (const id in paths) paths[id].classList.toggle('di
 function refresh() {
   const memo = $('log-memo')?.value, date = $('log-date')?.value, top = panel.scrollTop;
   const a = document.activeElement?.dataset, key = a?.act && `[data-act="${a.act}"]` + (a.k ? `[data-k="${a.k}"]` : '') + (a.v !== undefined ? `[data-v="${a.v}"]` : '') + (a.n ? `[data-n="${CSS.escape(a.n)}"]` : '');
+  panel.classList.remove('enter');
   render();
   if (memo && $('log-memo')) $('log-memo').value = memo;
   if (date && $('log-date')) $('log-date').value = date;
@@ -297,10 +372,14 @@ panel.addEventListener('click', e => {
   if (!b) return;
   const { act, n, k, v } = b.dataset;
   if (act === 'open') return open(n);
-  if (act === 'theme') { theme = { s: v, t: n }; render(); panel.scrollTop = 0; return; }
+  if (act === 'theme') { theme = { s: v, t: n }; render(); enter(); panel.scrollTop = 0; return; }
   if (act === 'province') { $('search').value = n; return render(); }
   if (act === 'backup') { $('backup-text').value = JSON.stringify(records); $('backup-msg').textContent = ''; return $('backup').showModal(); }
-  if (act === 'status') change(selected, r => { if (v) r.status = v; else delete r.status; });
+  if (act === 'status') {
+    const was = rec(selected).status;
+    change(selected, r => { if (v) r.status = v; else delete r.status; });
+    if (v === 'been' && was !== 'been') celebrate(selected);
+  }
   if (act === 'drop') change(selected, r => { r.extra[k] = r.extra[k].filter(x => x !== n); r.done[k] = r.done[k].filter(x => x !== n); });
   if (act === 'unlog') {
     if (b.dataset.sure) change(selected, r => { r.logs = r.logs.filter(l => l.id !== n); });
@@ -319,7 +398,9 @@ panel.addEventListener('submit', e => {
   e.preventDefault();
   const f = new FormData(e.target);
   if (e.target.id === 'log-form') {
+    const first = rec(selected).status !== 'been';
     change(selected, r => { r.logs.push({ id: Date.now().toString(36), date: f.get('date'), memo: f.get('memo').trim() }); r.status = 'been'; });
+    if (first) celebrate(selected);
     $('log-memo').value = '';
     return refresh();
   }
@@ -357,6 +438,7 @@ Promise.all([load('data/regions.json'), load('data/map.json')]).then(([r, m]) =>
   regions = r; geo = m;
   byId = Object.fromEntries(r.map(x => [x.id, x]));
   document.documentElement.dataset.season = season;
+  drift();
   drawMap();
   setView(fitAll());
   paint();
